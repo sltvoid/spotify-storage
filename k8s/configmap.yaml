@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spotify-storage-config
+  namespace: spotify-storage
+data:
+  # Application settings
+  LOG_LEVEL: "INFO"
+  FETCH_INTERVAL_MINUTES: "60"
+  SPOTIFY_REDIRECT_URI: "http://localhost:8888/callback"
+
+  # Database settings (non-sensitive)
+  DB_HOST: "postgres.default.svc.cluster.local"  # Update with your PostgreSQL service
+  DB_PORT: "5432"
+  DB_NAME: "spotify_data"
+  DB_USER: "spotify_user"

@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spotify-storage
+  namespace: spotify-storage
+  labels:
+    app: spotify-storage
+spec:
+  replicas: 1  # Only one replica needed for this scheduled job
+  strategy:
+    type: Recreate  # Don't run multiple instances simultaneously
+  selector:
+    matchLabels:
+      app: spotify-storage
+  template:
+    metadata:
+      labels:
+        app: spotify-storage
+    spec:
+      containers:
+      - name: spotify-storage
+        image: your-registry/spotify-storage:latest  # Update with your image
+        imagePullPolicy: Always
+
+        env:
+        # Environment variables from ConfigMap
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: LOG_LEVEL
+        - name: FETCH_INTERVAL_MINUTES
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: FETCH_INTERVAL_MINUTES
+        - name: SPOTIFY_REDIRECT_URI
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: SPOTIFY_REDIRECT_URI
+        - name: DB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: DB_HOST
+        - name: DB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: DB_PORT
+        - name: DB_NAME
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: DB_NAME
+        - name: DB_USER
+          valueFrom:
+            configMapKeyRef:
+              name: spotify-storage-config
+              key: DB_USER
+
+        # Environment variables from Secret
+        - name: SPOTIFY_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: spotify-storage-secret
+              key: spotify-client-id
+        - name: SPOTIFY_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: spotify-storage-secret
+              key: spotify-client-secret
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: spotify-storage-secret
+              key: db-password
+
+        # Volume mounts
+        volumeMounts:
+        - name: spotify-cache
+          mountPath: /app/.spotify_cache
+
+        # Resource limits and requests
+        resources:
+          requests:
+            memory: "128Mi"
+            cpu: "100m"
+          limits:
+            memory: "256Mi"
+            cpu: "500m"
+
+        # Liveness probe (check if the process is still running)
+        livenessProbe:
+          exec:
+            command:
+            - pgrep
+            - -f
+            - "python.*main.py"
+          initialDelaySeconds: 30
+          periodSeconds: 300  # Check every 5 minutes
+          failureThreshold: 3
+
+      volumes:
+      - name: spotify-cache
+        persistentVolumeClaim:
+          claimName: spotify-cache-pvc
+
+      # Restart policy
+      restartPolicy: Always
