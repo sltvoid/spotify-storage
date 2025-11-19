@@ -71,6 +71,93 @@ class SpotifyClient:
             logger.error(f"Error fetching currently playing: {e}")
             raise
 
+    def get_audio_features(self, track_id: str) -> Optional[Dict]:
+        """
+        Fetch audio features for a track.
+
+        Args:
+            track_id: Spotify track ID
+
+        Returns:
+            Dictionary with audio features or None if not available
+        """
+        try:
+            features = self.sp.audio_features([track_id])
+            if features and features[0]:
+                logger.debug(f"Fetched audio features for track {track_id}")
+                return features[0]
+            else:
+                logger.warning(f"No audio features available for track {track_id}")
+                return None
+        except Exception as e:
+            logger.error(f"Error fetching audio features for {track_id}: {e}")
+            return None
+
+    def get_audio_features_batch(self, track_ids: List[str]) -> List[Optional[Dict]]:
+        """
+        Fetch audio features for multiple tracks (up to 100 at once).
+
+        Args:
+            track_ids: List of Spotify track IDs (max 100)
+
+        Returns:
+            List of audio features dictionaries (may contain None for unavailable tracks)
+        """
+        try:
+            # Spotify API allows max 100 tracks per request
+            if len(track_ids) > 100:
+                logger.warning(f"Batch size {len(track_ids)} exceeds limit, truncating to 100")
+                track_ids = track_ids[:100]
+
+            features = self.sp.audio_features(track_ids)
+            logger.info(f"Fetched audio features for {len(track_ids)} tracks")
+            return features
+        except Exception as e:
+            logger.error(f"Error fetching batch audio features: {e}")
+            return [None] * len(track_ids)
+
+    def get_artist(self, artist_id: str) -> Optional[Dict]:
+        """
+        Fetch artist details including genres.
+
+        Args:
+            artist_id: Spotify artist ID
+
+        Returns:
+            Dictionary with artist data or None if not available
+        """
+        try:
+            artist = self.sp.artist(artist_id)
+            logger.debug(f"Fetched artist details for {artist.get('name')}")
+            return artist
+        except Exception as e:
+            logger.error(f"Error fetching artist {artist_id}: {e}")
+            return None
+
+    def get_artists_batch(self, artist_ids: List[str]) -> List[Optional[Dict]]:
+        """
+        Fetch multiple artists at once (up to 50).
+
+        Args:
+            artist_ids: List of Spotify artist IDs (max 50)
+
+        Returns:
+            List of artist dictionaries
+        """
+        try:
+            # Spotify API allows max 50 artists per request
+            if len(artist_ids) > 50:
+                logger.warning(f"Batch size {len(artist_ids)} exceeds limit, truncating to 50")
+                artist_ids = artist_ids[:50]
+
+            result = self.sp.artists(artist_ids)
+            artists = result.get('artists', [])
+            logger.info(f"Fetched details for {len(artists)} artists")
+            return artists
+        except Exception as e:
+            logger.error(f"Error fetching batch artists: {e}")
+            return [None] * len(artist_ids)
+
     @staticmethod
     def parse_track_data(item: Dict) -> Dict:
         """

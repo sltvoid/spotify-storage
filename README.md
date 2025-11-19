@@ -5,8 +5,11 @@ A persistent Python service that collects your Spotify listening history hourly 
 ## Features
 
 - **Hourly Data Collection**: Automatically fetches your recently played tracks every hour
-- **Deduplication**: Uses timestamp-based unique constraints to prevent duplicate entries
-- **Persistent Storage**: Stores all listening history in PostgreSQL
+- **Comprehensive Audio Features**: Collects Spotify's audio analysis (danceability, energy, valence, tempo, etc.)
+- **Artist Metadata & Genres**: Stores artist information including genre tags
+- **Intelligent Deduplication**: Uses timestamp-based unique constraints to prevent duplicate entries
+- **Batch API Calls**: Efficiently fetches audio features and artist data in batches
+- **Persistent Storage**: Stores all listening history and metadata in PostgreSQL
 - **Containerized**: Docker-ready with Kubernetes deployment manifests
 - **Scalable**: Built with SQLAlchemy ORM for easy schema evolution
 
@@ -50,17 +53,30 @@ A persistent Python service that collects your Spotify listening history hourly 
 ### Tables
 
 1. **tracks** - Song metadata
-   - `id` (Spotify track ID)
-   - `name`, `artist_name`, `album_name`
+   - `id` (Spotify track ID, primary key)
+   - `name`, `artist_id`, `artist_name`, `album_id`, `album_name`
    - `duration_ms`, `popularity`, `explicit`
+   - Relationships: `audio_features`, `artist`, `play_history`
 
-2. **play_history** - Time-series listening data
-   - `played_at` (unique timestamp)
+2. **play_history** - Time-series listening data (the streaming data!)
+   - `played_at` (unique timestamp for deduplication)
    - `track_id` (foreign key to tracks)
-   - `context_type`, `context_uri` (playlist, album, etc.)
+   - `context_type`, `context_uri` (playlist, album, artist, etc.)
 
-3. **user_profile** - Your Spotify profile
-   - `id`, `display_name`, `email`, `country`, `product`
+3. **audio_features** - Spotify's audio analysis data
+   - `track_id` (foreign key to tracks, primary key)
+   - `danceability`, `energy`, `valence`, `tempo` (0.0-1.0 or BPM)
+   - `acousticness`, `instrumentalness`, `liveness`, `speechiness`
+   - `loudness` (dB), `key` (0-11), `mode` (major/minor)
+   - `time_signature` (3, 4, 5, etc.)
+
+4. **artists** - Artist information with genres
+   - `id` (Spotify artist ID, primary key)
+   - `name`, `popularity`, `followers`
+   - `genres` (comma-separated genre tags)
+
+5. **user_profile** - Your Spotify profile
+   - `id`, `display_name`, `email`, `country`, `product`, `followers`
 
 ## Setup
 
@@ -175,7 +191,12 @@ docker run --env-file .env spotify-storage:latest
    - Upsert track metadata to `tracks` table
    - Insert play events to `play_history` table
    - Database unique constraint prevents duplicates
-5. **Log statistics** - Reports new tracks, new plays, and duplicates
+   - Track new track IDs for enrichment
+5. **Enrich new tracks** (batch API calls):
+   - Fetch audio features for all new tracks (100 tracks per API call)
+   - Fetch artist details with genres (50 artists per API call)
+   - Store all comprehensive data in database
+6. **Log statistics** - Reports new tracks, new plays, duplicates, and enrichment stats
 
 ### Deduplication Strategy
 
@@ -191,7 +212,9 @@ The `play_history` table has a **unique constraint on `played_at`**:
 - **No listening for days**: All fetches return the same 50 tracks
   - Solution: All duplicates are safely ignored
 - **Spotify API limits**: Rate limited to 180 requests/minute
-  - Solution: Current usage is ~1 request/hour (well under limit)
+  - Solution: Batch API calls use ~3-5 requests per hourly run (recently played + audio features + artists)
+  - Only new tracks trigger enrichment API calls
+  - Well under rate limit even with heavy new track discovery
 
 ## Monitoring
 
@@ -224,6 +247,54 @@ FROM play_history
 GROUP BY hour
 ORDER BY hour DESC
 LIMIT 24;
+
+-- Most energetic tracks you've listened to
+SELECT t.name, t.artist_name, af.energy, af.tempo, COUNT(*) as plays
+FROM play_history ph
+JOIN tracks t ON ph.track_id = t.id
+JOIN audio_features af ON t.id = af.track_id
+GROUP BY t.id, t.name, t.artist_name, af.energy, af.tempo
+ORDER BY af.energy DESC
+LIMIT 10;
+
+-- Average audio features by genre
+SELECT a.genres,
+       AVG(af.energy) as avg_energy,
+       AVG(af.valence) as avg_happiness,
+       AVG(af.danceability) as avg_danceability,
+       COUNT(DISTINCT ph.id) as total_plays
+FROM play_history ph
+JOIN tracks t ON ph.track_id = t.id
+JOIN artists a ON t.artist_id = a.id
+JOIN audio_features af ON t.id = af.track_id
+WHERE a.genres IS NOT NULL AND a.genres != ''
+GROUP BY a.genres
+ORDER BY total_plays DESC
+LIMIT 20;
+
+-- Find your happiest vs saddest listening periods
+SELECT DATE_TRUNC('day', ph.played_at) as day,
+       AVG(af.valence) as avg_happiness,
+       AVG(af.energy) as avg_energy,
+       COUNT(*) as plays
+FROM play_history ph
+JOIN audio_features af ON ph.track_id = af.track_id
+GROUP BY day
+ORDER BY day DESC
+LIMIT 30;
+
+-- Most diverse artists (by genre count)
+SELECT a.name,
+       a.genres,
+       LENGTH(a.genres) - LENGTH(REPLACE(a.genres, ',', '')) + 1 as genre_count,
+       COUNT(DISTINCT ph.id) as times_played
+FROM artists a
+JOIN tracks t ON a.id = t.artist_id
+JOIN play_history ph ON t.id = ph.track_id
+WHERE a.genres IS NOT NULL AND a.genres != ''
+GROUP BY a.id, a.name, a.genres
+ORDER BY genre_count DESC
+LIMIT 10;
 ```
 
 ## Troubleshooting

@@ -2,8 +2,8 @@
 
 from datetime import datetime
 from sqlalchemy import (
-    Column, String, Integer, BigInteger, Boolean, DateTime,
-    ForeignKey, UniqueConstraint, create_engine
+    Column, String, Integer, BigInteger, Boolean, DateTime, Float,
+    ForeignKey, UniqueConstraint, create_engine, Table
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, sessionmaker
@@ -21,9 +21,9 @@ class Track(Base):
     popularity = Column(Integer)
     explicit = Column(Boolean, default=False)
 
-    # Artist info (simplified - storing primary artist)
-    artist_id = Column(String(22))
-    artist_name = Column(String(500))
+    # Artist info (foreign key to Artist table)
+    artist_id = Column(String(22), ForeignKey('artists.id'))
+    artist_name = Column(String(500))  # Denormalized for convenience
 
     # Album info
     album_id = Column(String(22))
@@ -36,6 +36,8 @@ class Track(Base):
 
     # Relationships
     play_history = relationship("PlayHistory", back_populates="track")
+    audio_features = relationship("AudioFeatures", back_populates="track", uselist=False)
+    artist = relationship("Artist", back_populates="tracks")
 
     def __repr__(self):
         return f"<Track(id='{self.id}', name='{self.name}', artist='{self.artist_name}')>"
@@ -84,6 +86,70 @@ class UserProfile(Base):
 
     def __repr__(self):
         return f"<UserProfile(id='{self.id}', display_name='{self.display_name}')>"
+
+
+class Artist(Base):
+    """Stores artist information including genres."""
+    __tablename__ = 'artists'
+
+    id = Column(String(22), primary_key=True)  # Spotify artist ID
+    name = Column(String(500), nullable=False)
+    popularity = Column(Integer)
+    followers = Column(Integer)
+
+    # Genres stored as comma-separated string (could normalize to separate table if needed)
+    genres = Column(String(1000))
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # Relationships
+    tracks = relationship("Track", back_populates="artist")
+
+    def __repr__(self):
+        return f"<Artist(id='{self.id}', name='{self.name}')>"
+
+    @property
+    def genre_list(self):
+        """Return genres as a list."""
+        return self.genres.split(',') if self.genres else []
+
+    @genre_list.setter
+    def genre_list(self, value):
+        """Set genres from a list."""
+        self.genres = ','.join(value) if value else None
+
+
+class AudioFeatures(Base):
+    """Stores Spotify audio features/analysis for tracks."""
+    __tablename__ = 'audio_features'
+
+    track_id = Column(String(22), ForeignKey('tracks.id'), primary_key=True)
+
+    # Audio features (all 0.0 to 1.0 except where noted)
+    danceability = Column(Float)       # 0.0 to 1.0
+    energy = Column(Float)             # 0.0 to 1.0
+    key = Column(Integer)              # 0 to 11 (C, C#, D, etc.)
+    loudness = Column(Float)           # Typically -60 to 0 dB
+    mode = Column(Integer)             # 0 = minor, 1 = major
+    speechiness = Column(Float)        # 0.0 to 1.0
+    acousticness = Column(Float)       # 0.0 to 1.0
+    instrumentalness = Column(Float)   # 0.0 to 1.0
+    liveness = Column(Float)           # 0.0 to 1.0
+    valence = Column(Float)            # 0.0 to 1.0 (positivity)
+    tempo = Column(Float)              # BPM (typically 50-200)
+    time_signature = Column(Integer)   # 3, 4, 5, 6, 7
+    duration_ms = Column(Integer)      # Track length in milliseconds
+
+    # Metadata
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    # Relationships
+    track = relationship("Track", back_populates="audio_features")
+
+    def __repr__(self):
+        return f"<AudioFeatures(track_id='{self.track_id}', energy={self.energy}, valence={self.valence})>"
 
 
 def get_engine(db_url: str):
